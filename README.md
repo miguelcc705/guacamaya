@@ -21,6 +21,6 @@ Todo está en `index.html`; three.js se carga desde jsDelivr.
 
 ## Tormenta de murciélagos
 
-Otra experiencia en la carpeta `murcielagos/`: un remolino de murciélagos gira alrededor de ti, sube y crece mientras levantas las manos hasta rodearte por completo, y sale volando hacia afuera cuando las bajas. Llevas puesto un traje oscuro con guantes y antebrazos blindados que siguen tus manos (con los controles o con seguimiento de manos).
+Otra experiencia en la carpeta `murcielagos/`: un remolino de murciélagos gira alrededor de ti, sube y crece mientras levantas las manos hasta rodearte por completo, y sale volando hacia afuera cuando las bajas. Empiezas sin traje: cuando los murciélagos te rodean, aparece de los pies a la cabeza un traje oscuro con guantes y antebrazos blindados que siguen tus manos (con los controles o con seguimiento de manos).
 
 Ábrela en las Quest: `https://miguelcc705.github.io/guacamaya/murcielagos/`

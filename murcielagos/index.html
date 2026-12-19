@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tormenta de murciélagos</title>
-<meta name="claude:search" content="Experiencia de realidad mixta para Meta Quest: un remolino de murciélagos gira alrededor de ti, sube y crece mientras levantas las manos hasta rodearte por completo, y sale volando hacia afuera cuando las bajas. Llevas puesto un traje oscuro con guantes y antebrazos blindados que siguen tus manos. Incluye una vista previa en 3D con un maniquí y un control para subir las manos.">
+<meta name="claude:search" content="Experiencia de realidad mixta para Meta Quest: un remolino de murciélagos gira alrededor de ti, sube y crece mientras levantas las manos hasta rodearte por completo, y sale volando hacia afuera cuando las bajas. Empiezas sin traje y, cuando los murciélagos te rodean, aparece un traje oscuro con guantes y antebrazos blindados que siguen tus manos. Incluye una vista previa en 3D con un maniquí y un control para subir las manos.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Oswald:wght@500;600&family=Inter:wght@400;600&display=swap" rel="stylesheet">
 <style>
@@ -51,7 +51,8 @@ li{margin:4px 0}
       <li>Mira al piso: los murciélagos giran alrededor de tus pies.</li>
       <li>Sube las manos poco a poco: el remolino crece y sube contigo. Con las dos manos arriba te rodea por completo.</li>
       <li>Baja las manos: los murciélagos salen volando hacia afuera.</li>
-      <li>Funciona con los controles o con las manos. Mira tus brazos y tu cuerpo: tienes el traje puesto.</li>
+      <li>Empiezas sin traje. Cuando los murciélagos te rodean, el traje aparece de los pies a la cabeza: mira tus brazos y tu cuerpo.</li>
+      <li>Funciona con los controles o con las manos.</li>
     </ol>
   </details>
   <p class="hint">Vista previa: arrastra para girar, rueda o pellizca para acercar.</p>
@@ -91,6 +92,7 @@ const canvas=$('c');
 const renderer=new THREE.WebGLRenderer({canvas,antialias:true,alpha:true});
 renderer.setPixelRatio(Math.min(devicePixelRatio,2));
 renderer.xr.enabled=true;
+renderer.localClippingEnabled=true;
 renderer.xr.setReferenceSpaceType('local-floor');
 const scene=new THREE.Scene();
 const BG=new THREE.Color(0x0d0b12);
@@ -155,6 +157,10 @@ const plateM=new THREE.MeshStandardMaterial({color:0x34303b,roughness:.35,metaln
 const clothM=new THREE.MeshStandardMaterial({color:0x17141b,roughness:.85,metalness:0});
 const beltM=new THREE.MeshStandardMaterial({color:0x5b4a34,roughness:.5,metalness:.6,flatShading:true});
 const capeM=new THREE.MeshStandardMaterial({color:0x131117,roughness:.9,side:THREE.DoubleSide});
+// the suit appears from the feet up: everything above revealY is cut away
+const revealPlane=new THREE.Plane(V(0,-1,0),-1);
+for(const m of [suitM,plateM,clothM,beltM,capeM])m.clippingPlanes=[revealPlane];
+let suitOn=false,revealY=-1;
 const mesh=(g,m,p=[0,0,0],s=[1,1,1],r=[0,0,0])=>{const o=new THREE.Mesh(g,m);o.position.set(...p);o.scale.set(...s);o.rotation.set(...r);return o};
 const BOX=new THREE.BoxGeometry(1,1,1),SPH=new THREE.SphereGeometry(1,14,10),CAP=new THREE.CapsuleGeometry(1,1,4,10),CYL=new THREE.CylinderGeometry(1,1,1,12);
 
@@ -166,17 +172,19 @@ for(const s of [1,-1]){
   torso.add(mesh(BOX,plateM,[s*0.085,-0.12,0.09],[0.15,0.15,0.05],[0.12,s*0.18,0]));   // chest plates
   for(let k=0;k<3;k++)torso.add(mesh(BOX,plateM,[s*0.045,-0.27-k*0.065,0.085-k*0.004],[0.075,0.055,0.04])); // abs
 }
-torso.add(mesh(CYL,suitM,[0,-0.01,0],[0.075,0.07,0.075]));               // collar
 const belt=mesh(BOX,beltM,[0,-0.48,0],[0.33,0.06,0.22]);torso.add(belt);
 for(let k=-2;k<=2;k++)if(k)torso.add(mesh(BOX,beltM,[k*0.07,-0.49,0.115],[0.045,0.06,0.035]));
 torso.add(mesh(BOX,suitM,[0,-0.49,0.12],[0.06,0.05,0.02]));
 torso.add(mesh(SPH,clothM,[0,-0.57,0],[0.17,0.1,0.11]));                  // pelvis
-for(const s of [1,-1])torso.add(mesh(SPH,plateM,[s*0.2,-0.05,0],[0.075,0.06,0.075]));  // shoulder pads
+for(const s of [1,-1])torso.add(mesh(SPH,plateM,[s*0.19,-0.07,-0.01],[0.058,0.05,0.06]));  // shoulder pads
 // cape hanging from the shoulders
 const capeG=new THREE.PlaneGeometry(0.75,1.35,8,10);
 {const a=capeG.attributes.position;for(let i=0;i<a.count;i++){const x=a.getX(i),y=a.getY(i),t=(0.675-y)/1.35;a.setZ(i,-Math.cos(x/0.75*Math.PI)*0.06-0.02-t*0.12);a.setX(i,x*(0.7+t*0.55))}capeG.translate(0,-0.675,0);capeG.computeVertexNormals()}
 const cape=mesh(capeG,capeM,[0,-0.02,-0.1]);torso.add(cape);
 const preHead=mesh(SPH,clothM,[0,0.2,0.01],[0.095,0.12,0.105]);torso.add(preHead);   // only in preview
+const ghostM=new THREE.MeshStandardMaterial({color:0x8d86a3,transparent:true,opacity:.28,roughness:.6,depthWrite:false});
+const ghost=new THREE.Group();scene.add(ghost);
+ghost.add(mesh(CAP,ghostM,[0,0.86,0],[0.17,0.85/3*1.6,0.17]),mesh(SPH,ghostM,[0,1.62,0],[0.11,0.13,0.11]));
 
 // legs
 const legs=[];
@@ -195,18 +203,18 @@ function gauntlet(){
   for(const [y,sz] of [[0.22,1.4],[0.15,1.65],[0.08,1.85]]){const f=mesh(finG,plateM,[0.036,y,0],[sz,sz,1]);g.add(f)}
   return g;
 }
-function fist(){ // z from wrist to knuckles, y = back of the hand
+function fist(ts){ // z from wrist to knuckles, y = back of the hand, ts = thumb side
   const g=new THREE.Group();
   g.add(mesh(BOX,suitM,[0,0,0.05],[0.085,0.04,0.085]));
   g.add(mesh(BOX,suitM,[0,-0.018,0.098],[0.085,0.05,0.04]));
   g.add(mesh(BOX,plateM,[0,0.026,0.085],[0.08,0.014,0.03]));
   for(let k=0;k<4;k++)g.add(mesh(SPH,plateM,[-0.03+k*0.02,0.012,0.115],[0.011,0.011,0.011]));
-  g.add(mesh(CAP,suitM,[0.05,-0.01,0.06],[0.014,0.04,0.014],[1.1,0,0.3]));
+  g.add(mesh(CAP,suitM,[ts*0.05,-0.01,0.06],[0.014,0.04/3*1.6,0.014],[1.1,0,ts*0.3]));
   return g;
 }
 const arms={};
 for(const side of ['left','right']){
-  const upper=mesh(CAP,clothM),elbow=mesh(SPH,plateM),fore=gauntlet(),f=fist();
+  const upper=mesh(CAP,clothM),elbow=mesh(SPH,plateM),fore=gauntlet(),f=fist(side==='right'?1:-1);
   suit.add(upper,elbow,fore,f);
   // glove for tracked hands: bones + knuckles
   const bones=new THREE.InstancedMesh(CYL,suitM,24),knuck=new THREE.InstancedMesh(SPH,suitM,25),palm=mesh(BOX,suitM),back=mesh(BOX,plateM);
@@ -234,6 +242,7 @@ const jp=(hand,n,out)=>{const j=hand.joints[n];if(!j||!j.visible)return null;ret
 // ---------- head & body frame ----------
 const head=V(0,1.7,0),headQ=new THREE.Quaternion().setFromAxisAngle(UP,Math.PI);
 const bodyFwd=V(0,0,1),center=V(0,0,0);
+let bodyYaw=0,snapBody=true;
 let floorY=0,preview=true;
 const tq=new THREE.Quaternion(),tv=V(),tv2=V(),tv3=V(),tm=new THREE.Matrix4();
 
@@ -260,10 +269,17 @@ function placeSeg(o,A,B,r){ // capsule/cylinder of unit height from A to B
 
 // update the suit from head + hands
 function updateSuit(dt,sim){
-  bodyFwd.lerp(headForward(),1-Math.exp(-2.5*dt)).normalize();
+  // body yaw follows the head, but like a real body it doesn't twist for small glances
+  const hf=headForward(),ty=Math.atan2(hf.x,hf.z);
+  let dy=Math.atan2(Math.sin(ty-bodyYaw),Math.cos(ty-bodyYaw));
+  if(snapBody){bodyYaw=ty;snapBody=false}
+  else bodyYaw+=dy*(1-Math.exp(-(Math.abs(dy)>0.45?3:0.6)*dt));
+  bodyFwd.set(Math.sin(bodyYaw),0,Math.cos(bodyYaw));
   const right=V().crossVectors(bodyFwd,UP).normalize();
-  const neck=head.clone().addScaledVector(UP,-0.25).addScaledVector(bodyFwd,-0.06);
-  torso.position.copy(neck);basis(right,UP,bodyFwd,torso.quaternion);
+  // the head turns on a pivot behind and below the eyes: hang the body from there, not from the eyes
+  const neck=V(0,-0.08,0.09).applyQuaternion(headQ).add(head).addScaledVector(UP,-0.14);
+  const left=right.clone().negate();
+  torso.position.copy(neck);basis(left,UP,bodyFwd,torso.quaternion);
   preHead.visible=preview;
   // legs
   const hip=neck.clone().addScaledVector(UP,-0.6),hipH=hip.y-floorY,sit=hipH<0.62;
@@ -273,7 +289,7 @@ function updateSuit(dt,sim){
     const A=K.clone().setY(floorY+0.09).addScaledVector(bodyFwd,sit?0.03:-0.02);
     placeSeg(L.thigh,H,K,0.075);placeSeg(L.shin,K,A,0.06);
     L.knee.position.copy(K).addScaledVector(bodyFwd,0.05);L.knee.scale.setScalar(0.05);
-    L.boot.position.copy(A).addScaledVector(bodyFwd,0.06).setY(floorY+0.05);basis(right,UP,bodyFwd,L.boot.quaternion);L.boot.scale.set(0.11,0.1,0.27);
+    L.boot.position.copy(A).addScaledVector(bodyFwd,0.06).setY(floorY+0.05);basis(left,UP,bodyFwd,L.boot.quaternion);L.boot.scale.set(0.11,0.1,0.27);
   }
   // arms
   for(const side of ['left','right']){
@@ -281,13 +297,27 @@ function updateSuit(dt,sim){
     const out=right.clone().multiplyScalar(side==='right'?1:-1);
     const s=sim?sim[side]:readHand(side,R);
     if(sim)showGlove(R,'fist');
+    let zF=null,yF=null,armDir=null;
     if(!s){
       // hand not seen: rest the arm at the side
       R.wrist.copy(S).addScaledVector(UP,-0.52).addScaledVector(out,0.06).addScaledVector(bodyFwd,0.05);
       showGlove(R,'none');
-    }else R.wrist.copy(s.wrist);
+    }else if(s.kind==='fist'&&s.grip){
+      // controller: the handle runs along grip Z and grip X is across the palm, so grip Y runs along the fingers.
+      // Pick the signs from the body so it works however the axes are set up.
+      const gx=V(1,0,0).applyQuaternion(s.q),gy=V(0,1,0).applyQuaternion(s.q);
+      zF=gy.multiplyScalar(gy.dot(tv.copy(s.grip).sub(S))>0?1:-1);
+      yF=gx.multiplyScalar(gx.dot(out)>0?1:-1);
+      R.wrist.copy(s.grip).addScaledVector(zF,-0.06);armDir=zF;
+    }else if(s.kind==='fist'){zF=s.z;yF=s.y;R.wrist.copy(s.wrist)}
+    else{R.wrist.copy(s.wrist);armDir=s.dir}
     const pole=UP.clone().negate().addScaledVector(out,0.7).addScaledVector(bodyFwd,-0.35);
-    const {E,W}=solveArm(S,R.wrist,pole,0.29,0.27);
+    let {E,W}=solveArm(S,R.wrist,pole,0.29,0.27);
+    if(armDir){
+      // line the gauntlet up with the real forearm: it continues straight back from the hand
+      E.lerp(R.wrist.clone().addScaledVector(armDir,-0.27),0.75);
+      W=R.wrist.clone();E=W.clone().addScaledVector(E.sub(W).normalize(),0.27);
+    }
     placeSeg(R.upper,S,E,0.052);
     R.elbow.position.copy(E);R.elbow.scale.setScalar(0.05);
     const fd=W.clone().sub(E).normalize(),finX=pole.clone().addScaledVector(fd,-pole.dot(fd)).normalize();
@@ -295,7 +325,7 @@ function updateSuit(dt,sim){
     if(!s){
       R.fist.visible=true;R.fist.position.copy(W);frameZ(fd,out,R.fist.quaternion);
     }else if(s.kind==='fist'){
-      R.fist.position.copy(W);frameZ(s.z,s.y,R.fist.quaternion);
+      R.fist.position.copy(W);frameZ(zF,yF,R.fist.quaternion);
     }
   }
 }
@@ -335,14 +365,12 @@ function readHand(side,R){
       R.palm.position.copy(w).lerp(mm,0.5).lerp(im.clone().lerp(pm,0.5),0.5);R.palm.quaternion.copy(q);R.palm.scale.set(Wd+0.03,0.032,L+0.01);
       R.back.position.copy(R.palm.position).addScaledVector(dorsal,0.02);R.back.quaternion.copy(q);R.back.scale.set(Wd+0.01,0.012,L*0.7);
     }
-    return w?{kind:'hand',wrist:w}:null;
+    return w?{kind:'hand',wrist:w,dir:mm?mm.clone().sub(w).normalize():null}:null;
   }
   if(it.grip.visible){
     showGlove(R,'fist');
     const p=it.grip.getWorldPosition(V()),q=it.grip.getWorldQuaternion(new THREE.Quaternion());
-    const z=V(0,0,-1).applyQuaternion(q),y=V(0,1,0).applyQuaternion(q);
-    // the wrist sits a little behind the controller
-    return {kind:'fist',wrist:p.clone().addScaledVector(z,-0.07),z,y};
+    return {kind:'fist',grip:p,q};
   }
   return null;
 }
@@ -432,6 +460,13 @@ function ensureAudio(){
     ac.noise=buf;
   }catch{ac=null}
 }
+function whomp(){
+  if(!ac)return;
+  const t=ac.currentTime,src=ac.createBufferSource();src.buffer=ac.noise;
+  const f=ac.createBiquadFilter();f.type='lowpass';f.frequency.setValueAtTime(180,t);f.frequency.exponentialRampToValueAtTime(900,t+1.1);
+  const g=ac.createGain();g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(0.8,t+0.25);g.gain.exponentialRampToValueAtTime(0.001,t+1.4);
+  src.connect(f).connect(g).connect(master);src.start(t);src.stop(t+1.5);
+}
 function whoosh(){
   if(!ac)return;
   const t=ac.currentTime,src=ac.createBufferSource();src.buffer=ac.noise;
@@ -488,8 +523,8 @@ function simHands(){
   }
   return out;
 }
-slider.addEventListener('input',()=>{demo=null;simLevel=slider.value/100});
-$('demo').addEventListener('click',()=>{ensureAudio();demo=0});
+slider.addEventListener('input',()=>{demo=null;simLevel=slider.value/100;if(simLevel<0.05&&mode==='gather')suitOn=false});
+$('demo').addEventListener('click',()=>{ensureAudio();demo=0;suitOn=false});
 function runDemo(dt){
   if(demo===null)return;
   demo+=dt;
@@ -505,9 +540,9 @@ async function enterXR(){
   ensureAudio();
   try{
     const s=await navigator.xr.requestSession('immersive-ar',{requiredFeatures:['local-floor'],optionalFeatures:['hand-tracking']});
-    s.addEventListener('end',()=>{preview=true;stage.visible=true;scene.background=BG;head.set(0,1.7,0);headQ.setFromAxisAngle(UP,Math.PI);bodyFwd.set(0,0,1);mode='gather';charge=0;size()});
+    s.addEventListener('end',()=>{preview=true;snapBody=true;stage.visible=true;scene.background=BG;head.set(0,1.7,0);headQ.setFromAxisAngle(UP,Math.PI);bodyFwd.set(0,0,1);mode='gather';charge=0;size()});
     await renderer.xr.setSession(s);
-    preview=false;stage.visible=false;scene.background=null;mode='gather';charge=0;armed=false;
+    preview=false;stage.visible=false;scene.background=null;mode='gather';charge=0;armed=false;suitOn=false;snapBody=true;
   }catch(e){msg.textContent='No se pudo abrir la realidad mixta ('+(e&&e.message||e)+').'}
 }
 enterBtn.addEventListener('click',enterXR);
@@ -538,9 +573,14 @@ renderer.setAnimationLoop((t,frame)=>{
   if(mode==='gather'){
     charge=damp(charge,level,charge<level?0.9:1.6,dt);
     if(charge>0.85)armed=true;
+    if(charge>0.8&&!suitOn){suitOn=true;revealY=floorY-0.05;whomp()}
     if(armed&&lv!==null&&lv<0.4)startBurst();
   }
   updateBats(dt,ts);
+  if(suitOn)revealY=Math.min(revealY+1.3*dt,head.y+0.6);
+  revealPlane.constant=suitOn?revealY:floorY-1;
+  suit.visible=suitOn;
+  ghost.visible=preview&&!(suitOn&&revealY>head.y);
   if(flutterG)flutterG.gain.value=damp(flutterG.gain.value,mode==='gather'?0.04+0.3*charge:0,4,dt);
   renderer.render(scene,camera);
 });
