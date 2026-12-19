@@ -167,14 +167,14 @@ const BOX=new THREE.BoxGeometry(1,1,1),SPH=new THREE.SphereGeometry(1,14,10),CAP
 const suit=new THREE.Group();scene.add(suit);
 // torso, built in a frame at the base of the neck: x right, y up, z forward
 const torso=new THREE.Group();suit.add(torso);
-torso.add(mesh(SPH,clothM,[0,-0.24,-0.01],[0.19,0.27,0.12]));             // core
+torso.add(mesh(SPH,clothM,[0,-0.26,-0.02],[0.18,0.27,0.095]));            // core
 for(const s of [1,-1]){
-  torso.add(mesh(BOX,plateM,[s*0.085,-0.12,0.09],[0.15,0.15,0.05],[0.12,s*0.18,0]));   // chest plates
-  for(let k=0;k<3;k++)torso.add(mesh(BOX,plateM,[s*0.045,-0.27-k*0.065,0.085-k*0.004],[0.075,0.055,0.04])); // abs
+  torso.add(mesh(BOX,plateM,[s*0.08,-0.14,0.045],[0.14,0.13,0.03],[0.45,s*0.2,0]));   // chest plates, sloped
+  for(let k=0;k<3;k++)torso.add(mesh(BOX,plateM,[s*0.045,-0.28-k*0.062,0.06-k*0.002],[0.07,0.05,0.025])); // abs
 }
-const belt=mesh(BOX,beltM,[0,-0.48,0],[0.33,0.06,0.22]);torso.add(belt);
-for(let k=-2;k<=2;k++)if(k)torso.add(mesh(BOX,beltM,[k*0.07,-0.49,0.115],[0.045,0.06,0.035]));
-torso.add(mesh(BOX,suitM,[0,-0.49,0.12],[0.06,0.05,0.02]));
+const belt=mesh(BOX,beltM,[0,-0.48,0],[0.33,0.06,0.2]);torso.add(belt);
+for(let k=-2;k<=2;k++)if(k)torso.add(mesh(BOX,beltM,[k*0.07,-0.49,0.105],[0.045,0.06,0.035]));
+torso.add(mesh(BOX,suitM,[0,-0.49,0.11],[0.06,0.05,0.02]));
 torso.add(mesh(SPH,clothM,[0,-0.57,0],[0.17,0.1,0.11]));                  // pelvis
 for(const s of [1,-1])torso.add(mesh(SPH,plateM,[s*0.19,-0.07,-0.01],[0.058,0.05,0.06]));  // shoulder pads
 // cape hanging from the shoulders
@@ -189,7 +189,7 @@ ghost.add(mesh(CAP,ghostM,[0,0.86,0],[0.17,0.85/3*1.6,0.17]),mesh(SPH,ghostM,[0,
 // legs
 const legs=[];
 for(const s of [1,-1]){
-  const thigh=mesh(CAP,clothM),shin=mesh(CAP,suitM),knee=mesh(SPH,plateM),boot=mesh(BOX,suitM);
+  const thigh=mesh(CAP,clothM),shin=mesh(CAP,suitM),knee=mesh(BOX,plateM),boot=mesh(BOX,plateM);
   suit.add(thigh,shin,knee,boot);legs.push({s,thigh,shin,knee,boot});
 }
 // arms
@@ -284,12 +284,13 @@ function updateSuit(dt,sim){
   // legs
   const hip=neck.clone().addScaledVector(UP,-0.6),hipH=hip.y-floorY,sit=hipH<0.62;
   for(const L of legs){
-    const H=hip.clone().addScaledVector(right,L.s*0.095);
-    const K=sit?H.clone().addScaledVector(bodyFwd,0.42).setY(hip.y-0.03):H.clone().setY(floorY+hipH*0.5).addScaledVector(bodyFwd,0.03);
-    const A=K.clone().setY(floorY+0.09).addScaledVector(bodyFwd,sit?0.03:-0.02);
-    placeSeg(L.thigh,H,K,0.075);placeSeg(L.shin,K,A,0.06);
-    L.knee.position.copy(K).addScaledVector(bodyFwd,0.05);L.knee.scale.setScalar(0.05);
-    L.boot.position.copy(A).addScaledVector(bodyFwd,0.06).setY(floorY+0.05);basis(left,UP,bodyFwd,L.boot.quaternion);L.boot.scale.set(0.11,0.1,0.27);
+    // standing, the feet sit a little ahead of the neck line: that is what you see when you look down
+    const H=hip.clone().addScaledVector(right,L.s*0.1).addScaledVector(bodyFwd,0.07);
+    const K=sit?H.clone().addScaledVector(bodyFwd,0.42).setY(hip.y-0.03):H.clone().setY(floorY+hipH*0.5).addScaledVector(bodyFwd,0.06).addScaledVector(right,L.s*0.01);
+    const A=K.clone().setY(floorY+0.1).addScaledVector(bodyFwd,sit?0.03:-0.02).addScaledVector(right,L.s*0.01);
+    placeSeg(L.thigh,H,K,0.085);placeSeg(L.shin,K,A,0.065);
+    L.knee.position.copy(K).addScaledVector(bodyFwd,0.065);basis(left,UP,bodyFwd,L.knee.quaternion);L.knee.scale.set(0.11,0.12,0.04);
+    L.boot.position.copy(A).addScaledVector(bodyFwd,0.1).setY(floorY+0.055);basis(left,UP,bodyFwd,L.boot.quaternion);L.boot.scale.set(0.12,0.11,0.3);
   }
   // arms
   for(const side of ['left','right']){
