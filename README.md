@@ -18,3 +18,9 @@ Una guacamaya roja en 3D que te acompaña en realidad mixta en las Meta Quest. E
 Para que reconozca tus paredes y mesas, primero haz la configuración del espacio en las Quest. Sin eso solo usará el piso.
 
 Todo está en `index.html`; three.js se carga desde jsDelivr.
+
+## Tormenta de murciélagos
+
+Otra experiencia en la carpeta `murcielagos/`: un remolino de murciélagos gira alrededor de ti, sube y crece mientras levantas las manos hasta rodearte por completo, y sale volando hacia afuera cuando las bajas. Llevas puesto un traje oscuro con guantes y antebrazos blindados que siguen tus manos (con los controles o con seguimiento de manos).
+
+Ábrela en las Quest: `https://miguelcc705.github.io/guacamaya/murcielagos/`

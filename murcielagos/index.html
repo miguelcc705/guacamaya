@@ -1,0 +1,550 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tormenta de murciélagos</title>
+<meta name="claude:search" content="Experiencia de realidad mixta para Meta Quest: un remolino de murciélagos gira alrededor de ti, sube y crece mientras levantas las manos hasta rodearte por completo, y sale volando hacia afuera cuando las bajas. Llevas puesto un traje oscuro con guantes y antebrazos blindados que siguen tus manos. Incluye una vista previa en 3D con un maniquí y un control para subir las manos.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Oswald:wght@500;600&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#14111a;--ink:#f1ece2;--soft:#b5abb9;--acc:#c63d4f;--line:#2c2633}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:#0d0b12;color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow:hidden}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+canvas:active{cursor:grabbing}
+.panel{position:fixed;left:16px;top:16px;width:min(390px,calc(100% - 32px));background:color-mix(in srgb,var(--bg) 92%,transparent);border:1px solid var(--line);border-radius:16px;padding:18px 20px;box-shadow:0 10px 40px #0008}
+h1{margin:0 0 6px;font:600 36px/1.05 Oswald,Impact,sans-serif}
+#msg{margin:0 0 14px;color:var(--soft)}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+button{font:inherit;font-weight:600;font-size:16px;min-height:46px;padding:0 18px;border-radius:999px;border:0;cursor:pointer;background:var(--acc);color:#fff}
+button.alt{background:#3a3344}
+button:disabled{opacity:.45;cursor:not-allowed}
+button:focus-visible,summary:focus-visible,input:focus-visible{outline:3px solid #e8d9a8;outline-offset:2px}
+label{display:block;margin-top:14px;font-size:14px;color:var(--soft)}
+input[type=range]{width:100%;height:44px;accent-color:var(--acc)}
+details{margin-top:8px;font-size:15px}
+summary{cursor:pointer;font-weight:600}
+ol{margin:8px 0 0;padding-inline-start:20px}
+li{margin:4px 0}
+.hint{margin:8px 0 0;font-size:13px;color:var(--soft)}
+@media(max-width:600px){h1{font-size:28px}.panel{padding:14px 16px}}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"}}</script>
+</head>
+<body>
+<canvas id="c" aria-label="Vista previa en 3D del remolino de murciélagos"></canvas>
+<header class="panel">
+  <h1>Tormenta de murciélagos</h1>
+  <p id="msg">Cargando…</p>
+  <div class="row">
+    <button id="enter" disabled>Entrar</button>
+    <button id="demo" class="alt">Ver demostración</button>
+  </div>
+  <label for="lvl">Altura de las manos (vista previa)</label>
+  <input id="lvl" type="range" min="0" max="100" value="0">
+  <details>
+    <summary>Cómo funciona</summary>
+    <ol>
+      <li>Abre esta página en el navegador de tus Meta Quest y pulsa «Entrar».</li>
+      <li>Mira al piso: los murciélagos giran alrededor de tus pies.</li>
+      <li>Sube las manos poco a poco: el remolino crece y sube contigo. Con las dos manos arriba te rodea por completo.</li>
+      <li>Baja las manos: los murciélagos salen volando hacia afuera.</li>
+      <li>Funciona con los controles o con las manos. Mira tus brazos y tu cuerpo: tienes el traje puesto.</li>
+    </ol>
+  </details>
+  <p class="hint">Vista previa: arrastra para girar, rueda o pellizca para acercar.</p>
+</header>
+
+<script type="module">
+import * as THREE from 'three';
+{
+const $=i=>document.getElementById(i);
+const V=(x=0,y=0,z=0)=>new THREE.Vector3(x,y,z);
+const UP=V(0,1,0);
+const rand=(a,b)=>a+Math.random()*(b-a);
+const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
+const lerp=(a,b,t)=>a+(b-a)*t;
+const damp=(a,b,l,dt)=>a+(b-a)*(1-Math.exp(-l*dt));
+const M4=new THREE.Matrix4();
+function basis(x,y,z,out){return out.setFromRotationMatrix(M4.makeBasis(x,y,z))}
+// frame with z as main axis and y as a hint
+function frameZ(z,yHint,out){
+  const Z=z.clone().normalize();
+  let X=new THREE.Vector3().crossVectors(yHint,Z);
+  if(X.lengthSq()<1e-8)X=new THREE.Vector3().crossVectors(Math.abs(Z.y)<0.9?UP:V(1,0,0),Z);
+  X.normalize();
+  return basis(X,new THREE.Vector3().crossVectors(Z,X),Z,out);
+}
+// frame with y as main axis and x as a hint
+function frameY(y,xHint,out){
+  const Y=y.clone().normalize();
+  let X=xHint.clone().addScaledVector(Y,-xHint.dot(Y));
+  if(X.lengthSq()<1e-8)X=Math.abs(Y.x)<0.9?V(1,0,0):V(0,0,1),X.addScaledVector(Y,-X.dot(Y));
+  X.normalize();
+  return basis(X,Y,new THREE.Vector3().crossVectors(X,Y),out);
+}
+
+// ---------- renderer ----------
+const canvas=$('c');
+const renderer=new THREE.WebGLRenderer({canvas,antialias:true,alpha:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.xr.enabled=true;
+renderer.xr.setReferenceSpaceType('local-floor');
+const scene=new THREE.Scene();
+const BG=new THREE.Color(0x0d0b12);
+scene.background=BG;
+const camera=new THREE.PerspectiveCamera(50,1,0.02,80);
+scene.add(new THREE.HemisphereLight(0xd8d2e8,0x30283a,1.6));
+const key=new THREE.DirectionalLight(0xfff1dc,2.2);key.position.set(2,4,3);scene.add(key);
+const rim=new THREE.DirectionalLight(0x9aa8ff,1.2);rim.position.set(-3,2,-3);scene.add(rim);
+
+// preview floor
+const stage=new THREE.Group();scene.add(stage);
+{
+  const g=new THREE.Mesh(new THREE.CircleGeometry(6,64),new THREE.MeshStandardMaterial({color:0x1d1924,roughness:1}));
+  g.rotation.x=-Math.PI/2;stage.add(g);
+  const ring=new THREE.Mesh(new THREE.RingGeometry(0.95,1.0,64),new THREE.MeshBasicMaterial({color:0x3a3047}));
+  ring.rotation.x=-Math.PI/2;ring.position.y=0.002;stage.add(ring);
+}
+
+// ---------- geometry helpers ----------
+function merge(geos){
+  const pos=[],nor=[];
+  for(const g0 of geos){const g=g0.index?g0.toNonIndexed():g0;g.computeVertexNormals();pos.push(...g.attributes.position.array);nor.push(...g.attributes.normal.array)}
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+  g.setAttribute('normal',new THREE.Float32BufferAttribute(nor,3));
+  return g;
+}
+const tf=(g,{p=[0,0,0],r=[0,0,0],s=[1,1,1]}={})=>g.applyMatrix4(new THREE.Matrix4().compose(V(...p),new THREE.Quaternion().setFromEuler(new THREE.Euler(...r)),V(...s)));
+
+// ---------- bats ----------
+const N=320;
+const batMat=new THREE.MeshStandardMaterial({color:0x1b1520,roughness:.7,metalness:.05,flatShading:true});
+const wingMat=new THREE.MeshStandardMaterial({color:0x241a26,roughness:.8,side:THREE.DoubleSide,flatShading:true});
+const bodyG=merge([
+  tf(new THREE.SphereGeometry(1,8,6),{s:[0.016,0.015,0.034]}),
+  tf(new THREE.SphereGeometry(1,8,6),{p:[0,0.004,0.032],s:[0.012,0.012,0.012]}),
+  tf(new THREE.ConeGeometry(0.005,0.016,4),{p:[0.006,0.017,0.034],r:[0,0,-0.3]}),
+  tf(new THREE.ConeGeometry(0.005,0.016,4),{p:[-0.006,0.017,0.034],r:[0,0,0.3]}),
+]);
+const wingShape=new THREE.Shape();
+wingShape.moveTo(0,0.022);wingShape.lineTo(0.07,0.048);wingShape.lineTo(0.165,0.03);
+wingShape.quadraticCurveTo(0.135,0.004,0.142,-0.03);
+wingShape.quadraticCurveTo(0.112,-0.008,0.092,-0.044);
+wingShape.quadraticCurveTo(0.062,-0.018,0.042,-0.05);
+wingShape.quadraticCurveTo(0.02,-0.022,0,-0.03);
+const wingG=new THREE.ShapeGeometry(wingShape,3);wingG.rotateX(Math.PI/2);
+const bodies=new THREE.InstancedMesh(bodyG,batMat,N);
+const wingsR=new THREE.InstancedMesh(wingG,wingMat,N);
+const wingsL=new THREE.InstancedMesh(wingG,wingMat,N);
+for(const m of [bodies,wingsR,wingsL]){m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);m.frustumCulled=false;scene.add(m)}
+
+const bats=[];
+for(let i=0;i<N;i++)bats.push({
+  th:rand(0,Math.PI*2),w:rand(1.3,2.3),h:Math.random(),rj:rand(-1,1),bob:rand(0,6.3),
+  flap:rand(0,6.3),fr:rand(9,14),size:rand(0.55,1.0),
+  p:V(0,-5,0),prev:V(0,-5,0),v:V(),dir:V(0,0,1),sc:0,on:false,
+});
+
+// ---------- the suit ----------
+const suitM=new THREE.MeshStandardMaterial({color:0x26232b,roughness:.45,metalness:.35,flatShading:true});
+const plateM=new THREE.MeshStandardMaterial({color:0x34303b,roughness:.35,metalness:.5,flatShading:true});
+const clothM=new THREE.MeshStandardMaterial({color:0x17141b,roughness:.85,metalness:0});
+const beltM=new THREE.MeshStandardMaterial({color:0x5b4a34,roughness:.5,metalness:.6,flatShading:true});
+const capeM=new THREE.MeshStandardMaterial({color:0x131117,roughness:.9,side:THREE.DoubleSide});
+const mesh=(g,m,p=[0,0,0],s=[1,1,1],r=[0,0,0])=>{const o=new THREE.Mesh(g,m);o.position.set(...p);o.scale.set(...s);o.rotation.set(...r);return o};
+const BOX=new THREE.BoxGeometry(1,1,1),SPH=new THREE.SphereGeometry(1,14,10),CAP=new THREE.CapsuleGeometry(1,1,4,10),CYL=new THREE.CylinderGeometry(1,1,1,12);
+
+const suit=new THREE.Group();scene.add(suit);
+// torso, built in a frame at the base of the neck: x right, y up, z forward
+const torso=new THREE.Group();suit.add(torso);
+torso.add(mesh(SPH,clothM,[0,-0.24,-0.01],[0.19,0.27,0.12]));             // core
+for(const s of [1,-1]){
+  torso.add(mesh(BOX,plateM,[s*0.085,-0.12,0.09],[0.15,0.15,0.05],[0.12,s*0.18,0]));   // chest plates
+  for(let k=0;k<3;k++)torso.add(mesh(BOX,plateM,[s*0.045,-0.27-k*0.065,0.085-k*0.004],[0.075,0.055,0.04])); // abs
+}
+torso.add(mesh(CYL,suitM,[0,-0.01,0],[0.075,0.07,0.075]));               // collar
+const belt=mesh(BOX,beltM,[0,-0.48,0],[0.33,0.06,0.22]);torso.add(belt);
+for(let k=-2;k<=2;k++)if(k)torso.add(mesh(BOX,beltM,[k*0.07,-0.49,0.115],[0.045,0.06,0.035]));
+torso.add(mesh(BOX,suitM,[0,-0.49,0.12],[0.06,0.05,0.02]));
+torso.add(mesh(SPH,clothM,[0,-0.57,0],[0.17,0.1,0.11]));                  // pelvis
+for(const s of [1,-1])torso.add(mesh(SPH,plateM,[s*0.2,-0.05,0],[0.075,0.06,0.075]));  // shoulder pads
+// cape hanging from the shoulders
+const capeG=new THREE.PlaneGeometry(0.75,1.35,8,10);
+{const a=capeG.attributes.position;for(let i=0;i<a.count;i++){const x=a.getX(i),y=a.getY(i),t=(0.675-y)/1.35;a.setZ(i,-Math.cos(x/0.75*Math.PI)*0.06-0.02-t*0.12);a.setX(i,x*(0.7+t*0.55))}capeG.translate(0,-0.675,0);capeG.computeVertexNormals()}
+const cape=mesh(capeG,capeM,[0,-0.02,-0.1]);torso.add(cape);
+const preHead=mesh(SPH,clothM,[0,0.2,0.01],[0.095,0.12,0.105]);torso.add(preHead);   // only in preview
+
+// legs
+const legs=[];
+for(const s of [1,-1]){
+  const thigh=mesh(CAP,clothM),shin=mesh(CAP,suitM),knee=mesh(SPH,plateM),boot=mesh(BOX,suitM);
+  suit.add(thigh,shin,knee,boot);legs.push({s,thigh,shin,knee,boot});
+}
+// arms
+const fins=[];
+function gauntlet(){
+  const g=new THREE.Group(); // y from elbow (0) to wrist (len)
+  g.add(mesh(new THREE.CylinderGeometry(0.036,0.047,0.27,12),suitM,[0,0.135,0]));
+  g.add(mesh(new THREE.CylinderGeometry(0.04,0.04,0.035,12),plateM,[0,0.255,0]));
+  const finShape=new THREE.Shape();finShape.moveTo(0,0);finShape.lineTo(0.05,-0.035);finShape.lineTo(0.0,-0.045);finShape.closePath();
+  const finG=new THREE.ExtrudeGeometry(finShape,{depth:0.006,bevelEnabled:false});finG.translate(0,0,-0.003);
+  for(const [y,sz] of [[0.22,1.4],[0.15,1.65],[0.08,1.85]]){const f=mesh(finG,plateM,[0.036,y,0],[sz,sz,1]);g.add(f)}
+  return g;
+}
+function fist(){ // z from wrist to knuckles, y = back of the hand
+  const g=new THREE.Group();
+  g.add(mesh(BOX,suitM,[0,0,0.05],[0.085,0.04,0.085]));
+  g.add(mesh(BOX,suitM,[0,-0.018,0.098],[0.085,0.05,0.04]));
+  g.add(mesh(BOX,plateM,[0,0.026,0.085],[0.08,0.014,0.03]));
+  for(let k=0;k<4;k++)g.add(mesh(SPH,plateM,[-0.03+k*0.02,0.012,0.115],[0.011,0.011,0.011]));
+  g.add(mesh(CAP,suitM,[0.05,-0.01,0.06],[0.014,0.04,0.014],[1.1,0,0.3]));
+  return g;
+}
+const arms={};
+for(const side of ['left','right']){
+  const upper=mesh(CAP,clothM),elbow=mesh(SPH,plateM),fore=gauntlet(),f=fist();
+  suit.add(upper,elbow,fore,f);
+  // glove for tracked hands: bones + knuckles
+  const bones=new THREE.InstancedMesh(CYL,suitM,24),knuck=new THREE.InstancedMesh(SPH,suitM,25),palm=mesh(BOX,suitM),back=mesh(BOX,plateM);
+  bones.frustumCulled=knuck.frustumCulled=false;
+  suit.add(bones,knuck,palm,back);
+  arms[side]={side,upper,elbow,fore,fist:f,bones,knuck,palm,back,wrist:V(),level:0,seen:-99,tracked:false};
+  for(const o of [bones,knuck,palm,back])o.visible=false;
+}
+
+// ---------- input (controllers and hands) ----------
+const inputs=[];
+for(let i=0;i<2;i++){
+  const grip=renderer.xr.getControllerGrip(i),hand=renderer.xr.getHand(i),ctl=renderer.xr.getController(i);
+  scene.add(grip,hand,ctl);
+  const it={grip,hand,src:null};
+  const on=e=>{it.src=e.data};const off=()=>{it.src=null};
+  for(const o of [grip,hand]){o.addEventListener('connected',on);o.addEventListener('disconnected',off)}
+  inputs.push(it);
+}
+const FINGERS=['index-finger','middle-finger','ring-finger','pinky-finger'];
+const CHAINS=[['thumb-metacarpal','thumb-phalanx-proximal','thumb-phalanx-distal','thumb-tip'],
+  ...FINGERS.map(f=>[f+'-phalanx-proximal',f+'-phalanx-intermediate',f+'-phalanx-distal',f+'-tip'])];
+const jp=(hand,n,out)=>{const j=hand.joints[n];if(!j||!j.visible)return null;return j.getWorldPosition(out)};
+
+// ---------- head & body frame ----------
+const head=V(0,1.7,0),headQ=new THREE.Quaternion().setFromAxisAngle(UP,Math.PI);
+const bodyFwd=V(0,0,1),center=V(0,0,0);
+let floorY=0,preview=true;
+const tq=new THREE.Quaternion(),tv=V(),tv2=V(),tv3=V(),tm=new THREE.Matrix4();
+
+function headForward(){
+  const f=V(0,0,-1).applyQuaternion(headQ);f.y=0;
+  if(f.lengthSq()<0.09){const u=V(0,1,0).applyQuaternion(headQ);u.y=0;if(u.lengthSq()>1e-4)f.copy(u)}
+  return f.lengthSq()>1e-6?f.normalize():bodyFwd.clone();
+}
+function shoulderPos(side,neck,right){return neck.clone().addScaledVector(UP,-0.05).addScaledVector(right,side==='right'?0.19:-0.19)}
+
+function solveArm(S,W,pole,a,b){
+  const d=Math.min(S.distanceTo(W),(a+b)*0.999),dir=W.clone().sub(S).normalize();
+  const x=(a*a-b*b+d*d)/(2*d),h=Math.sqrt(Math.max(0,a*a-x*x));
+  const p=pole.clone().addScaledVector(dir,-pole.dot(dir)).normalize();
+  const Wc=S.clone().addScaledVector(dir,d);
+  return {E:S.clone().addScaledVector(dir,x).addScaledVector(p,h),W:Wc};
+}
+function placeSeg(o,A,B,r){ // capsule/cylinder of unit height from A to B
+  const d=B.clone().sub(A),L=d.length();
+  o.position.copy(A).addScaledVector(d,0.5);
+  o.quaternion.setFromUnitVectors(UP,d.normalize());
+  o.scale.set(r,o.geometry===CAP?L/3:L,r);
+}
+
+// update the suit from head + hands
+function updateSuit(dt,sim){
+  bodyFwd.lerp(headForward(),1-Math.exp(-2.5*dt)).normalize();
+  const right=V().crossVectors(bodyFwd,UP).normalize();
+  const neck=head.clone().addScaledVector(UP,-0.25).addScaledVector(bodyFwd,-0.06);
+  torso.position.copy(neck);basis(right,UP,bodyFwd,torso.quaternion);
+  preHead.visible=preview;
+  // legs
+  const hip=neck.clone().addScaledVector(UP,-0.6),hipH=hip.y-floorY,sit=hipH<0.62;
+  for(const L of legs){
+    const H=hip.clone().addScaledVector(right,L.s*0.095);
+    const K=sit?H.clone().addScaledVector(bodyFwd,0.42).setY(hip.y-0.03):H.clone().setY(floorY+hipH*0.5).addScaledVector(bodyFwd,0.03);
+    const A=K.clone().setY(floorY+0.09).addScaledVector(bodyFwd,sit?0.03:-0.02);
+    placeSeg(L.thigh,H,K,0.075);placeSeg(L.shin,K,A,0.06);
+    L.knee.position.copy(K).addScaledVector(bodyFwd,0.05);L.knee.scale.setScalar(0.05);
+    L.boot.position.copy(A).addScaledVector(bodyFwd,0.06).setY(floorY+0.05);basis(right,UP,bodyFwd,L.boot.quaternion);L.boot.scale.set(0.11,0.1,0.27);
+  }
+  // arms
+  for(const side of ['left','right']){
+    const R=arms[side],S=shoulderPos(side,neck,right);
+    const out=right.clone().multiplyScalar(side==='right'?1:-1);
+    const s=sim?sim[side]:readHand(side,R);
+    if(sim)showGlove(R,'fist');
+    if(!s){
+      // hand not seen: rest the arm at the side
+      R.wrist.copy(S).addScaledVector(UP,-0.52).addScaledVector(out,0.06).addScaledVector(bodyFwd,0.05);
+      showGlove(R,'none');
+    }else R.wrist.copy(s.wrist);
+    const pole=UP.clone().negate().addScaledVector(out,0.7).addScaledVector(bodyFwd,-0.35);
+    const {E,W}=solveArm(S,R.wrist,pole,0.29,0.27);
+    placeSeg(R.upper,S,E,0.052);
+    R.elbow.position.copy(E);R.elbow.scale.setScalar(0.05);
+    const fd=W.clone().sub(E).normalize(),finX=pole.clone().addScaledVector(fd,-pole.dot(fd)).normalize();
+    R.fore.position.copy(E);frameY(fd,finX,R.fore.quaternion);
+    if(!s){
+      R.fist.visible=true;R.fist.position.copy(W);frameZ(fd,out,R.fist.quaternion);
+    }else if(s.kind==='fist'){
+      R.fist.position.copy(W);frameZ(s.z,s.y,R.fist.quaternion);
+    }
+  }
+}
+function showGlove(R,kind){
+  R.fist.visible=kind!=='hand';
+  for(const o of [R.bones,R.knuck,R.palm,R.back])o.visible=kind==='hand';
+}
+// read one side from the tracked hand or the controller
+function readHand(side,R){
+  const it=inputs.find(x=>x.src&&x.src.handedness===side);
+  if(!it)return null;
+  if(it.src.hand&&it.hand.joints&&it.hand.joints['wrist']&&it.hand.joints['wrist'].visible){
+    showGlove(R,'hand');
+    const h=it.hand,w=jp(h,'wrist',V());
+    const im=jp(h,'index-finger-phalanx-proximal',V()),pm=jp(h,'pinky-finger-phalanx-proximal',V()),mm=jp(h,'middle-finger-phalanx-proximal',V());
+    let bi=0,ki=0;
+    const r=j=>((h.joints[j]&&h.joints[j].jointRadius)||0.009)*1.2;
+    for(const ch of CHAINS){
+      let prev=null,pn=null;
+      for(const n of ch){
+        const p=jp(h,n,V());if(!p){prev=null;continue}
+        tm.compose(p,tq.identity(),tv.setScalar(r(n)));R.knuck.setMatrixAt(ki++,tm);
+        if(prev){const d=p.clone().sub(prev),L=d.length();tq.setFromUnitVectors(UP,d.normalize());tm.compose(prev.clone().lerp(p,0.5),tq,tv.set(r(pn),L,r(pn)));R.bones.setMatrixAt(bi++,tm)}
+        prev=p;pn=n;
+      }
+    }
+    // a bone from wrist to each finger base so the glove looks closed
+    if(w)for(const f of [im,mm,pm]){if(!f)continue;const d=f.clone().sub(w),L=d.length();tq.setFromUnitVectors(UP,d.normalize());tm.compose(w.clone().lerp(f,0.5),tq,tv.set(0.016,L,0.016));R.bones.setMatrixAt(bi++,tm)}
+    R.bones.count=bi;R.knuck.count=ki;
+    R.bones.instanceMatrix.needsUpdate=R.knuck.instanceMatrix.needsUpdate=true;
+    if(w&&im&&pm&&mm){
+      const fwd=mm.clone().sub(w),sideV=pm.clone().sub(im),L=fwd.length(),Wd=sideV.length();
+      const dorsal=V().crossVectors(fwd,sideV).normalize().multiplyScalar(side==='right'?-1:1);
+      const q=basis(sideV.clone().normalize(),dorsal,fwd.clone().normalize(),new THREE.Quaternion());
+      // re-orthogonalize
+      frameZ(fwd,dorsal,q);
+      R.palm.position.copy(w).lerp(mm,0.5).lerp(im.clone().lerp(pm,0.5),0.5);R.palm.quaternion.copy(q);R.palm.scale.set(Wd+0.03,0.032,L+0.01);
+      R.back.position.copy(R.palm.position).addScaledVector(dorsal,0.02);R.back.quaternion.copy(q);R.back.scale.set(Wd+0.01,0.012,L*0.7);
+    }
+    return w?{kind:'hand',wrist:w}:null;
+  }
+  if(it.grip.visible){
+    showGlove(R,'fist');
+    const p=it.grip.getWorldPosition(V()),q=it.grip.getWorldQuaternion(new THREE.Quaternion());
+    const z=V(0,0,-1).applyQuaternion(q),y=V(0,1,0).applyQuaternion(q);
+    // the wrist sits a little behind the controller
+    return {kind:'fist',wrist:p.clone().addScaledVector(z,-0.07),z,y};
+  }
+  return null;
+}
+
+// ---------- vortex ----------
+let mode='gather',modeT=0,charge=0,armed=false,level=0,bursts=0;
+function handLevel(t){
+  // 0 = hands down, 1 = hands above the head. Hands out of view keep their last value for a while.
+  let sum=0,n=0;
+  for(const side of ['left','right']){
+    const R=arms[side];
+    if(R.tracked){R.level=clamp((R.wrist.y-(head.y-0.55))/0.6,0,1);R.seen=t}
+    if(t-R.seen<1.5){sum+=R.level;n++}
+  }
+  return n?sum/n:null;
+}
+function startBurst(){
+  mode='burst';modeT=0;armed=false;bursts++;
+  for(const b of bats){
+    if(!b.on)continue;
+    const out=b.p.clone().sub(center);out.y=0;
+    if(out.lengthSq()<1e-4)out.set(rand(-1,1),0,rand(-1,1));out.normalize();
+    const tan=V(-out.z,0,out.x);
+    b.v.copy(out).multiplyScalar(rand(3,6)).addScaledVector(tan,rand(1,2.5)).add(V(0,rand(-0.4,1.6),0));
+  }
+  whoosh();
+  for(const it of inputs){try{it.src&&it.src.gamepad&&it.src.gamepad.hapticActuators&&it.src.gamepad.hapticActuators[0].pulse(0.8,350)}catch{}}
+}
+const tmpQ=new THREE.Quaternion(),mBat=new THREE.Matrix4(),mW=new THREE.Matrix4(),mOut=new THREE.Matrix4(),sV=V(),zX=V(0,0,1);
+function updateBats(dt,t){
+  center.x=damp(center.x,head.x,3,dt);center.z=damp(center.z,head.z,3,dt);
+  modeT+=dt;
+  const c=charge;
+  const nOn=mode==='gather'?Math.round(N*(0.14+0.86*c)):0;
+  const top=lerp(floorY+0.4,head.y+0.55,c),bottom=floorY+0.06;
+  const R0=lerp(0.55,0.78,c),spin=1+1.6*c;
+  for(let i=0;i<N;i++){
+    const b=bats[i];
+    b.prev.copy(b.p);
+    if(mode==='gather'){
+      const want=i<nOn;
+      if(want&&!b.on){b.on=true;b.sc=0;const r=R0*(1+b.rj*0.2);b.p.set(center.x+Math.cos(b.th)*r,floorY+0.02,center.z+Math.sin(b.th)*r);b.prev.copy(b.p)}
+      if(!want&&b.on&&b.sc<0.02)b.on=false;
+      b.th+=b.w*spin*dt;
+      const y=bottom+b.h*(top-bottom)+Math.sin(t*1.7+b.bob)*0.05;
+      const r=R0*(1+b.rj*0.2)+b.h*0.3*c;
+      tv.set(center.x+Math.cos(b.th)*r,y,center.z+Math.sin(b.th)*r);
+      b.p.lerp(tv,1-Math.exp(-5*dt));
+      b.sc=damp(b.sc,want?1:0,want?3:5,dt);
+    }else if(mode==='burst'&&b.on){
+      b.p.addScaledVector(b.v,dt);b.v.multiplyScalar(1-0.25*dt);b.v.y+=0.4*dt;
+      if(modeT>1.6)b.sc=damp(b.sc,0,2.5,dt);
+    }else b.sc=damp(b.sc,0,5,dt);
+    // orientation from motion
+    tv2.copy(b.p).sub(b.prev);
+    if(tv2.lengthSq()>1e-8)b.dir.lerp(tv2.normalize(),1-Math.exp(-10*dt)).normalize();
+    const inward=tv3.copy(center).sub(b.p).setY(0);
+    if(inward.lengthSq()>1e-6)inward.normalize();
+    frameZ(b.dir,mode==='gather'?inward.multiplyScalar(0.6).add(UP):UP,tmpQ);
+    const s=b.sc*b.size*(b.on?1:0);
+    mBat.compose(b.p,tmpQ,sV.setScalar(Math.max(s,1e-4)));
+    bodies.setMatrixAt(i,mBat);
+    const fl=Math.sin(t*b.fr+b.flap)*0.9+0.15;
+    mW.makeRotationAxis(zX,fl).setPosition(0.012,0,0);wingsR.setMatrixAt(i,mOut.multiplyMatrices(mBat,mW));
+    mW.makeRotationAxis(zX,-fl).scale(sV.set(-1,1,1)).setPosition(-0.012,0,0);wingsL.setMatrixAt(i,mOut.multiplyMatrices(mBat,mW));
+  }
+  bodies.instanceMatrix.needsUpdate=wingsR.instanceMatrix.needsUpdate=wingsL.instanceMatrix.needsUpdate=true;
+  if(mode==='burst'&&modeT>3.4){mode='rest';modeT=0;for(const b of bats)b.on=false;charge=0}
+  if(mode==='rest'&&modeT>1.2){mode='gather';modeT=0}
+}
+
+// ---------- sound ----------
+let ac=null,flutterG=null,master=null;
+function ensureAudio(){
+  if(ac){ac.resume&&ac.resume();return}
+  try{
+    ac=new (window.AudioContext||window.webkitAudioContext)();
+    master=ac.createGain();master.gain.value=0.9;master.connect(ac.destination);
+    const len=ac.sampleRate*2,buf=ac.createBuffer(1,len,ac.sampleRate),d=buf.getChannelData(0);
+    for(let i=0;i<len;i++)d[i]=Math.random()*2-1;
+    const src=ac.createBufferSource();src.buffer=buf;src.loop=true;
+    const bp=ac.createBiquadFilter();bp.type='bandpass';bp.frequency.value=520;bp.Q.value=0.8;
+    const am=ac.createGain();am.gain.value=0.5;
+    const lfo=ac.createOscillator();lfo.frequency.value=18;const lg=ac.createGain();lg.gain.value=0.5;lfo.connect(lg).connect(am.gain);
+    flutterG=ac.createGain();flutterG.gain.value=0;
+    src.connect(bp).connect(am).connect(flutterG).connect(master);src.start();lfo.start();
+    ac.noise=buf;
+  }catch{ac=null}
+}
+function whoosh(){
+  if(!ac)return;
+  const t=ac.currentTime,src=ac.createBufferSource();src.buffer=ac.noise;
+  const f=ac.createBiquadFilter();f.type='bandpass';f.Q.value=0.7;f.frequency.setValueAtTime(300,t);f.frequency.exponentialRampToValueAtTime(2400,t+0.5);f.frequency.exponentialRampToValueAtTime(500,t+1.6);
+  const g=ac.createGain();g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(0.9,t+0.08);g.gain.exponentialRampToValueAtTime(0.001,t+1.8);
+  src.connect(f).connect(g).connect(master);src.start(t);src.stop(t+1.9);
+  for(let k=0;k<7;k++){
+    const s=t+rand(0,0.7),o=ac.createOscillator(),og=ac.createGain(),fq=rand(3800,6500);
+    o.type='sine';o.frequency.setValueAtTime(fq,s);o.frequency.exponentialRampToValueAtTime(fq*0.6,s+0.09);
+    og.gain.setValueAtTime(0,s);og.gain.linearRampToValueAtTime(0.08,s+0.01);og.gain.exponentialRampToValueAtTime(0.001,s+0.1);
+    o.connect(og).connect(master);o.start(s);o.stop(s+0.12);
+  }
+}
+
+// ---------- preview camera ----------
+const orb={target:V(0,1.0,0),r:4.4,th:0.5,ph:1.2};
+window.murcielagos={orb,get mode(){return mode},get charge(){return charge}};
+const ptrs=new Map();let pinch=null;
+canvas.addEventListener('pointerdown',e=>{ptrs.set(e.pointerId,[e.clientX,e.clientY]);canvas.setPointerCapture(e.pointerId)});
+canvas.addEventListener('pointermove',e=>{
+  if(!ptrs.has(e.pointerId))return;
+  const [px,py]=ptrs.get(e.pointerId);ptrs.set(e.pointerId,[e.clientX,e.clientY]);
+  if(ptrs.size===2){const [a,b]=[...ptrs.values()],d=Math.hypot(a[0]-b[0],a[1]-b[1]);if(pinch)orb.r=clamp(orb.r*pinch/d,1.5,10);pinch=d;return}
+  orb.th-=(e.clientX-px)*0.006;orb.ph=clamp(orb.ph-(e.clientY-py)*0.006,0.3,1.55);
+});
+const pup=e=>{ptrs.delete(e.pointerId);pinch=null};
+canvas.addEventListener('pointerup',pup);canvas.addEventListener('pointercancel',pup);
+canvas.addEventListener('wheel',e=>{e.preventDefault();orb.r=clamp(orb.r*Math.exp(e.deltaY*0.001),1.5,10)},{passive:false});
+function placeCamera(){
+  const {target:t,r,th,ph}=orb;
+  camera.position.set(t.x+r*Math.sin(ph)*Math.sin(th),t.y+r*Math.cos(ph),t.z+r*Math.sin(ph)*Math.cos(th));
+  camera.lookAt(t);
+}
+function size(){
+  if(renderer.xr.isPresenting)return;
+  renderer.setSize(innerWidth,innerHeight,false);
+  camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();
+  orb.target.x=innerWidth>760?-0.7:0;
+}
+addEventListener('resize',size);size();
+
+// preview: simulated arms raised sideways like a summoning
+const slider=$('lvl');
+let simLevel=0,demo=null;
+function simHands(){
+  const right=V().crossVectors(bodyFwd,UP).normalize(),neck=head.clone().addScaledVector(UP,-0.25).addScaledVector(bodyFwd,-0.06);
+  const out={};
+  for(const side of ['left','right']){
+    const s=side==='right'?1:-1,S=shoulderPos(side,neck,right),a=simLevel*Math.PI*0.93;
+    const dir=UP.clone().multiplyScalar(-Math.cos(a)).addScaledVector(right,s*Math.sin(a)*0.9).addScaledVector(bodyFwd,0.18).normalize();
+    const w=S.clone().addScaledVector(dir,0.53);
+    out[side]={kind:'fist',wrist:w,z:dir,y:right.clone().multiplyScalar(s)};
+    arms[side].wrist.copy(w);arms[side].tracked=true;
+  }
+  return out;
+}
+slider.addEventListener('input',()=>{demo=null;simLevel=slider.value/100});
+$('demo').addEventListener('click',()=>{ensureAudio();demo=0});
+function runDemo(dt){
+  if(demo===null)return;
+  demo+=dt;
+  // raise over 4 s, hold 5 s, lower in 0.6 s
+  simLevel=demo<4?demo/4:demo<9?1:Math.max(0,1-(demo-9)/0.6);
+  slider.value=Math.round(simLevel*100);
+  if(demo>13)demo=null;
+}
+
+// ---------- XR session ----------
+const msg=$('msg'),enterBtn=$('enter');
+async function enterXR(){
+  ensureAudio();
+  try{
+    const s=await navigator.xr.requestSession('immersive-ar',{requiredFeatures:['local-floor'],optionalFeatures:['hand-tracking']});
+    s.addEventListener('end',()=>{preview=true;stage.visible=true;scene.background=BG;head.set(0,1.7,0);headQ.setFromAxisAngle(UP,Math.PI);bodyFwd.set(0,0,1);mode='gather';charge=0;size()});
+    await renderer.xr.setSession(s);
+    preview=false;stage.visible=false;scene.background=null;mode='gather';charge=0;armed=false;
+  }catch(e){msg.textContent='No se pudo abrir la realidad mixta ('+(e&&e.message||e)+').'}
+}
+enterBtn.addEventListener('click',enterXR);
+if(navigator.xr&&navigator.xr.isSessionSupported){
+  navigator.xr.isSessionSupported('immersive-ar').then(ok=>{
+    enterBtn.disabled=!ok;
+    msg.textContent=ok?'Ponte de pie en un espacio libre, pulsa «Entrar» y sube las manos poco a poco.'
+      :'Para vivirlo, abre esta página en el navegador de tus Meta Quest. Aquí puedes ver cómo funciona.';
+  }).catch(()=>{msg.textContent='Para vivirlo, abre esta página en el navegador de tus Meta Quest.'});
+}else msg.textContent='Para vivirlo, abre esta página en el navegador de tus Meta Quest. Aquí puedes ver cómo funciona.';
+
+// ---------- main loop ----------
+let last=0;
+renderer.setAnimationLoop((t,frame)=>{
+  const dt=last?Math.min(0.05,(t-last)/1000):0.016;last=t;
+  const ts=t/1000;
+  let sim=null;
+  if(frame&&renderer.xr.isPresenting){
+    const vp=frame.getViewerPose(renderer.xr.getReferenceSpace());
+    if(vp){const p=vp.transform.position,o=vp.transform.orientation;head.set(p.x,p.y,p.z);headQ.set(o.x,o.y,o.z,o.w)}
+  }else{
+    runDemo(dt);placeCamera();sim=simHands();
+  }
+  updateSuit(dt,sim);
+  if(!sim)for(const side of ['left','right'])arms[side].tracked=!!inputs.find(x=>x.src&&x.src.handedness===side&&((x.src.hand&&x.hand.joints&&x.hand.joints['wrist']&&x.hand.joints['wrist'].visible)||(!x.src.hand&&x.grip.visible)));
+  const lv=handLevel(ts);
+  if(lv!==null)level=lv;
+  if(mode==='gather'){
+    charge=damp(charge,level,charge<level?0.9:1.6,dt);
+    if(charge>0.85)armed=true;
+    if(armed&&lv!==null&&lv<0.4)startBurst();
+  }
+  updateBats(dt,ts);
+  if(flutterG)flutterG.gain.value=damp(flutterG.gain.value,mode==='gather'?0.04+0.3*charge:0,4,dt);
+  renderer.render(scene,camera);
+});
+}
+</script>
+</body>
+</html>
